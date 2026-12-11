@@ -1,0 +1,33 @@
+{
+  "name": "@heygeppi/log-trace",
+  "version": "0.1.1",
+  "description": "Trace a request ID across multiple server logs (SSH + local), handle timezones and .gz files",
+  "main": "index.js",
+  "bin": {
+    "log-trace": "index.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "logs",
+    "debug",
+    "cli",
+    "ssh",
+    "request-tracing",
+    "timezone"
+  ],
+  "author": "Geppi",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/heygeppi/log-trace.git"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "index.js",
+    "lib/"
+  ]
+}
