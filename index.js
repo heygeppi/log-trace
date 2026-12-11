@@ -53,6 +53,43 @@ Examples:
   process.exit(0);
 }
 
+// Timezone helpers (no external dependency)
+function tzOffsetMinutes(date, tz) {
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hour12: false,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit'
+  });
+  const parts = {};
+  for (const p of dtf.formatToParts(date)) parts[p.type] = p.value;
+  const asUTC = Date.UTC(+parts.year, +parts.month - 1, +parts.day, (+parts.hour) % 24, +parts.minute, +parts.second);
+  return (asUTC - date.getTime()) / 60000;
+}
+
+// Build a UTC Date from wall-clock fields known to be in timezone `tz`
+function wallClockToUtc(year, month, day, hour, min, sec, tz) {
+  const naive = Date.UTC(year, month - 1, day, hour, min, sec);
+  let guess = naive;
+  for (let i = 0; i < 2; i++) {
+    guess = naive - tzOffsetMinutes(new Date(guess), tz) * 60000;
+  }
+  return new Date(guess);
+}
+
+// Render a timestamp in the requested timezone, with explicit offset
+function formatTs(date, tz) {
+  const dtf = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: tz, hour12: false,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit'
+  });
+  const local = dtf.format(date).replace(' ', 'T');
+  const off = tzOffsetMinutes(date, tz);
+  const sign = off >= 0 ? '+' : '-';
+  const abs = Math.abs(off);
+  return `${local}${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(Math.abs(abs % 60)).padStart(2, '0')}`;
+}
+
 // Extract timestamp from log line (common formats)
 function extractTimestamp(line, tz) {
   // ISO 8601: 2026-12-11T15:19:00.000Z
@@ -64,23 +101,39 @@ function extractTimestamp(line, tz) {
   const clfMatch = line.match(/(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s[+-]\d{4})/);
   if (clfMatch) {
     const clfStr = clfMatch[1];
-    // Parse: 11/Dec/2026:15:19:00 +0000
     const months = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
     const parts = clfStr.match(/(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2})\s([+-]\d{4})/);
     if (parts) {
-      const [_, day, mon, year, hour, min, sec, tz] = parts;
+      const [_, day, mon, year, hour, min, sec, tzStr] = parts;
       const month = months[mon];
       if (month) {
-        const isoStr = `${year}-${month}-${day}T${hour}:${min}:${sec}${tz.slice(0,3)}:${tz.slice(3)}`;
-        return new Date(isoStr);
+        // CLF includes timezone offset, parse it directly
+        const sign = tzStr[0];
+        const tzHour = parseInt(tzStr.slice(1,3), 10);
+        const tzMin = parseInt(tzStr.slice(3), 10);
+        const tzOffset = (sign === '+' ? 1 : -1) * (tzHour * 60 + tzMin);
+        const utcMs = Date.UTC(+year, +month - 1, +day, +hour, +min, +sec) - tzOffset * 60000;
+        return new Date(utcMs);
       }
     }
     return new Date(clfStr);
   }
-  // Syslog: Dec 11 15:19:00
+  // Syslog: Dec 11 15:19:00 (no year, no timezone - assume local to target tz)
   const syslogMatch = line.match(/(\w{3}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})/);
   if (syslogMatch) {
-    return new Date(syslogMatch[1] + ' ' + new Date().getFullYear());
+    const syslogStr = syslogMatch[1];
+    const months = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
+    const parts = syslogStr.match(/(\w{3})\s+(\d{1,2})\s(\d{2}):(\d{2}):(\d{2})/);
+    if (parts) {
+      const [_, mon, day, hour, min, sec] = parts;
+      const month = months[mon];
+      if (month) {
+        const year = new Date().getFullYear();
+        // Syslog has no timezone - treat as wall-clock in target timezone
+        return wallClockToUtc(year, +month, +day, +hour, +min, +sec, tz);
+      }
+    }
+    return new Date(syslogStr + ' ' + new Date().getFullYear());
   }
   return null;
 }
@@ -156,7 +209,7 @@ results.sort((a, b) => {
 
 // Output
 for (const result of results) {
-  const ts = result.timestamp ? result.timestamp.toISOString() : '???';
+  const ts = result.timestamp ? formatTs(result.timestamp, options.timezone) : '???';
   console.log(`[${ts}] [${result.source}] ${result.line}`);
 }
 
